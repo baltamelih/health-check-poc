@@ -89,7 +89,7 @@ WHERE [name] = 'xp_cmdshell';
 
 CREATE TABLE #LoginMode (
     Sunucu NVARCHAR(255),
-    [Login Mode] NVARCHAR(50)
+    [LoginMode] NVARCHAR(50)
 );
 
 -- Login Mode'u Öğren ve Tabloya Ekle
@@ -97,10 +97,10 @@ INSERT INTO #LoginMode
 SELECT
     CONVERT(NVARCHAR(255), SERVERPROPERTY('MachineName')) AS [Sunucu],
     CASE
-        WHEN ISNULL((SELECT value_in_use FROM sys.configurations WHERE name = 'login mode'), 0) = 1 THEN 'Windows Authentication'
-        WHEN ISNULL((SELECT value_in_use FROM sys.configurations WHERE name = 'login mode'), 0) = 2 THEN 'SQL Server and Windows Authentication (Mixed Mode)'
+        WHEN ISNULL((SELECT value_in_use FROM sys.configurations WHERE name = 'loginmode'), 0) = 1 THEN 'Windows Authentication'
+        WHEN ISNULL((SELECT value_in_use FROM sys.configurations WHERE name = 'loginmode'), 0) = 2 THEN 'SQL Server and Windows Authentication (Mixed Mode)'
         ELSE 'Bilinmiyor'
-    END AS [Login Mode];
+    END AS [LoginMode];
 
 
 IF OBJECT_ID('tempdb..#Sysadminlogin') IS NOT NULL
@@ -165,7 +165,7 @@ CREATE TABLE #ReIndex (
     IndexID INT,
     AvgFragmentationPercent FLOAT,
     ReIndexCommand NVARCHAR(MAX),
-   PageCount NVARCHAR(255),
+    PageCount NVARCHAR(255),
 );
 -- Sorgunun sonuçlarını geçici tabloya ekle
 INSERT INTO #ReIndex (TableName, IndexName, IndexID, AvgFragmentationPercent, ReIndexCommand, PageCount)

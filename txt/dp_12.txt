@@ -39,7 +39,7 @@ IF OBJECT_ID('tempdb..#SQLServerAuthentication') IS NOT NULL DROP TABLE #SQLServ
 CREATE TABLE #SQLServerAuthentication (
     Sunucu NVARCHAR(255),
     LoginModeValue INT,
-    [Login Mode] NVARCHAR(100)
+    [LoginMode] NVARCHAR(100)
 );
 
 -- Registry'den login mode bilgisini oku
@@ -52,7 +52,7 @@ EXEC master.dbo.xp_instance_regread
     @LoginMode OUTPUT;
 
 -- Temp tabloya ekle
-INSERT INTO #SQLServerAuthentication (Sunucu, LoginModeValue, [Login Mode])
+INSERT INTO #SQLServerAuthentication (Sunucu, LoginModeValue, [LoginMode])
 SELECT
     CONVERT(NVARCHAR(255), SERVERPROPERTY('MachineName')),
     @LoginMode,

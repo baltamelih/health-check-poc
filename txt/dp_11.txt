@@ -2,14 +2,14 @@ IF OBJECT_ID('tempdb..#WaitStats') IS NOT NULL DROP TABLE #WaitStats;
 
 CREATE TABLE #WaitStats (
 	WaitType NVARCHAR(120),
-	[Wait Percentage] DECIMAL(5,2),
+	[WaitPercentage] DECIMAL(5,2),
 	AvgWait_Sec DECIMAL(16,4),
 	AvgRes_Sec DECIMAL(16,4),
 	AvgSig_Sec DECIMAL(16,4),
 	Wait_Sec DECIMAL(16,2),
 	Resource_Sec DECIMAL(16,2),
 	Signal_Sec DECIMAL(16,2),
-	[Wait Count] BIGINT,
+	[WaitCount] BIGINT,
 	[HelpInfoURL] XML
 );
 
@@ -66,14 +66,14 @@ WITH [Waits] AS (
 INSERT INTO #WaitStats
 SELECT
 	MAX(W1.wait_type) AS [WaitType],
-	CAST(MAX(W1.Percentage) AS DECIMAL(5,2)) AS [Wait Percentage],
+	CAST(MAX(W1.Percentage) AS DECIMAL(5,2)) AS [WaitPercentage],
 	CAST((MAX(W1.WaitS) / MAX(W1.WaitCount)) AS DECIMAL(16,4)) AS [AvgWait_Sec],
 	CAST((MAX(W1.ResourceS) / MAX(W1.WaitCount)) AS DECIMAL(16,4)) AS [AvgRes_Sec],
 	CAST((MAX(W1.SignalS) / MAX(W1.WaitCount)) AS DECIMAL(16,4)) AS [AvgSig_Sec],
 	CAST(MAX(W1.WaitS) AS DECIMAL(16,2)) AS [Wait_Sec],
 	CAST(MAX(W1.ResourceS) AS DECIMAL(16,2)) AS [Resource_Sec],
 	CAST(MAX(W1.SignalS) AS DECIMAL(16,2)) AS [Signal_Sec],
-	MAX(W1.WaitCount) AS [Wait Count],
+	MAX(W1.WaitCount) AS [WaitCount],
 	CAST(N'https://www.sqlskills.com/help/waits/' + W1.wait_type AS XML) AS [HelpInfoURL]
 FROM Waits AS W1
 INNER JOIN Waits AS W2 ON W2.RowNum <= W1.RowNum

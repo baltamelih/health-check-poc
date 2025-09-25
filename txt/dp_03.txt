@@ -422,10 +422,10 @@ WHERE
 ----------------------------------CPUutilization------------------------------------------
 -- Create temporary table for CPU utilization by database
 CREATE TABLE #DatabaseCPUUsage (
-    [CPU Rank] INT,
-    [Database Name] NVARCHAR(128),
-    [CPU Time (ms)] BIGINT,
-    [CPU Percent] DECIMAL(5, 2)
+    [CPURank] INT,
+    [DatabaseName] NVARCHAR(128),
+    [CPUTime] BIGINT,
+    [CPUPercent] DECIMAL(5, 2)
 );
 
 -- Insert data into the temporary table
@@ -433,7 +433,7 @@ CREATE TABLE #DatabaseCPUUsage (
 (
     SELECT
         pa.DatabaseID,
-        DB_Name(pa.DatabaseID) AS [Database Name],
+        DB_Name(pa.DatabaseID) AS [DatabaseName],
         SUM(qs.total_worker_time / 1000) AS [CPU_Time_Ms]
     FROM sys.dm_exec_query_stats AS qs WITH (NOLOCK)
     CROSS APPLY
@@ -446,13 +446,13 @@ CREATE TABLE #DatabaseCPUUsage (
 )
 INSERT INTO #DatabaseCPUUsage
 SELECT
-    ROW_NUMBER() OVER(ORDER BY [CPU_Time_Ms] DESC) AS [CPU Rank],
-    [Database Name],
-    [CPU_Time_Ms] AS [CPU Time (ms)],
-    CAST([CPU_Time_Ms] * 1.0 / SUM([CPU_Time_Ms]) OVER() * 100.0 AS DECIMAL(5, 2)) AS [CPU Percent]
+    ROW_NUMBER() OVER(ORDER BY [CPU_Time_Ms] DESC) AS [CPURank],
+    [DatabaseName],
+    [CPU_Time_Ms] AS [CPUTime],
+    CAST([CPU_Time_Ms] * 1.0 / SUM([CPU_Time_Ms]) OVER() * 100.0 AS DECIMAL(5, 2)) AS [CPUPercent]
 FROM DB_CPU_Stats
 WHERE DatabaseID <> 32767 -- Exclude ResourceDB
-ORDER BY [CPU Rank] OPTION (RECOMPILE);
+ORDER BY [CPURank] OPTION (RECOMPILE);
 
 
 
@@ -462,7 +462,7 @@ DECLARE @TargetDatabase NVARCHAR(128);
 (
     SELECT
         pa.DatabaseID,
-        DB_Name(pa.DatabaseID) AS [Database Name],
+        DB_Name(pa.DatabaseID) AS [DatabaseName],
         SUM(qs.total_worker_time / 1000) AS [CPU_Time_Ms]
     FROM sys.dm_exec_query_stats AS qs WITH (NOLOCK)
     CROSS APPLY
@@ -473,7 +473,7 @@ DECLARE @TargetDatabase NVARCHAR(128);
     ) AS pa
     GROUP BY pa.DatabaseID
 )
-SELECT TOP 1 @TargetDatabase = [Database Name]
+SELECT TOP 1 @TargetDatabase = [DatabaseName]
 FROM DB_CPU_Stats
 WHERE DatabaseID <> 32767 -- Exclude ResourceDB
 ORDER BY [CPU_Time_Ms] DESC;
@@ -495,7 +495,7 @@ END;
 
 -- Create a temporary table for database file information
 CREATE TABLE #DatabaseFileInfo (
-    [Database Name] NVARCHAR(255),
+    [DatabaseName] NVARCHAR(255),
     [file_id] INT,
     [name] NVARCHAR(255),
     physical_name NVARCHAR(255),
@@ -503,15 +503,15 @@ CREATE TABLE #DatabaseFileInfo (
     state_desc NVARCHAR(50),
     is_percent_growth BIT,
     growth INT,
-    [Growth in MB] BIGINT,
-    [Total Size in MB] BIGINT,
+    [GrowthinMB] BIGINT,
+    [TotalSizeinMB] BIGINT,
     max_size BIGINT
 );
 
 -- Insert data into the temporary table
 INSERT INTO #DatabaseFileInfo
 SELECT
-    DB_NAME([database_id]) AS [Database Name],
+    DB_NAME([database_id]) AS [DatabaseName],
     [file_id], [name], physical_name, [type_desc], state_desc,
     is_percent_growth, growth,
     CONVERT(BIGINT, growth / 128.0) AS [Growth in MB],
@@ -683,15 +683,15 @@ WHERE pc.counter_name = 'Number of Deadlocks/sec' AND pc.instance_name = '_Total
 --------------------------[Page Verify Option]-----------------------------
 -- Create temporary table for Page Verify Option
 CREATE TABLE #DatabasePageVerifyInfo (
-    [Database Name] NVARCHAR(255),
-    [Page Verify Option] NVARCHAR(255)
+    [DatabaseName] NVARCHAR(255),
+    [PageVerifyOption] NVARCHAR(255)
 );
 
 -- Insert data into the temporary table
 INSERT INTO #DatabasePageVerifyInfo
 SELECT
-    db.[name] AS [Database Name],
-    db.page_verify_option_desc AS [Page Verify Option]
+    db.[name] AS [DatabaseName],
+    db.page_verify_option_desc AS [PageVerifyOption]
 FROM sys.databases AS db WITH (NOLOCK)
 ORDER BY db.[name] OPTION (RECOMPILE);
 
@@ -700,15 +700,15 @@ ORDER BY db.[name] OPTION (RECOMPILE);
 ------------------------[DB Compatibility Level]--------------------------
 -- Create temporary table for Compatibility Level
 CREATE TABLE #DatabaseCompatibilityInfo (
-    [Database Name] NVARCHAR(255),
-    [DB Compatibility Level] INT
+    [DatabaseName] NVARCHAR(255),
+    [DBCompatibilityLevel] INT
 );
 
 -- Insert data into the temporary table
 INSERT INTO #DatabaseCompatibilityInfo
 SELECT
-    db.[name] AS [Database Name],
-    db.[compatibility_level] AS [DB Compatibility Level]
+    db.[name] AS [DatabaseName],
+    db.[compatibility_level] AS [DBCompatibilityLevel]
 FROM sys.databases AS db WITH (NOLOCK)
 ORDER BY db.[name] OPTION (RECOMPILE);
 
@@ -717,14 +717,14 @@ ORDER BY db.[name] OPTION (RECOMPILE);
 -------------------------is_auto_close_on--------------------------
 -- Create temporary table for Auto Close info
 CREATE TABLE #DatabaseAutoCloseInfo (
-    [Database Name] NVARCHAR(255),
+    [DatabaseName] NVARCHAR(255),
     is_auto_close_on BIT
 );
 
 -- Insert data into the temporary table
 INSERT INTO #DatabaseAutoCloseInfo
 SELECT
-    db.[name] AS [Database Name],
+    db.[name] AS [DatabaseName],
     db.is_auto_close_on
 FROM sys.databases AS db WITH (NOLOCK)
 ORDER BY db.[name] OPTION (RECOMPILE);
@@ -733,14 +733,14 @@ ORDER BY db.[name] OPTION (RECOMPILE);
 ---------------------------------is_auto_shrink_on-----------------
 -- Create temporary table for Auto Shrink info
 CREATE TABLE #DatabaseAutoShrinkInfo (
-    [Database Name] NVARCHAR(255),
+    [DatabaseName] NVARCHAR(255),
     is_auto_shrink_on BIT
 );
 
 -- Insert data into the temporary table
 INSERT INTO #DatabaseAutoShrinkInfo
 SELECT
-    db.[name] AS [Database Name],
+    db.[name] AS [DatabaseName],
     db.is_auto_shrink_on
 FROM sys.databases AS db WITH (NOLOCK)
 ORDER BY db.[name] OPTION (RECOMPILE);
@@ -751,15 +751,15 @@ ORDER BY db.[name] OPTION (RECOMPILE);
 ------------------[Recovery Model]--------------------------------
 -- Create a temporary table for Recovery Model
 CREATE TABLE #DatabaseLogInfo (
-    [Database Name] NVARCHAR(255),
-    [Recovery Model] NVARCHAR(255)
+    [DatabaseName] NVARCHAR(255),
+    [RecoveryModel] NVARCHAR(255)
 );
 
 -- Insert data into the temporary table
 INSERT INTO #DatabaseLogInfo
 SELECT
-    db.[name] AS [Database Name],
-    db.recovery_model_desc AS [Recovery Model]
+    db.[name] AS [DatabaseName],
+    db.recovery_model_desc AS [RecoveryModel]
 FROM sys.databases AS db WITH (NOLOCK)
 INNER JOIN sys.dm_os_performance_counters AS lu WITH (NOLOCK)
     ON db.name = lu.instance_name

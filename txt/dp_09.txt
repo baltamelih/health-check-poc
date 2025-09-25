@@ -27,7 +27,7 @@ CREATE TABLE #PowerPlan(
 
 -- Execute the PowerShell command and store only the scheme name
 INSERT INTO #PowerPlan (Output)
-EXEC xp_cmdshell 'powershell -Command "(powercfg /GetActiveScheme) -replace ''^.\((.?)\)$'', ''$1''"' ;
+EXEC xp_cmdshell 'powershell -Command "(powercfg /getactivescheme) -replace ''.*\((.*)\)'', ''$1''"';
 
 -- Delete NULL or empty rows
 DELETE FROM #PowerPlan WHERE Output IS NULL OR Output = '';

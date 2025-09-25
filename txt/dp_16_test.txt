@@ -1,0 +1,6 @@
+SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+GO
+
+-- Bu sorgu artık SSMS'teki kilitli satırda kesinlikle bekleyecektir.
+SELECT * FROM [dpHealthCheck].[dbo].[CheckDB] WHERE [RaporID] = 1;
+GO

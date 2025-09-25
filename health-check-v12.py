@@ -85,6 +85,18 @@ from cryptography.fernet import Fernet
 import config 
 
 
+def resource_path(relative_path):
+    """
+    Uygulama ister normal bir Python betiği olarak, isterse de PyInstaller
+    ile paketlenmiş (.exe) olarak çalışsın, kaynak dosyalarına doğru yolu bulur.
+    """
+    try:
+        base_path = Path(sys._MEIPASS)
+    except Exception:
+        base_path = Path(__file__).resolve().parent
+
+    return base_path / relative_path
+
 def _get_cipher() -> Fernet:
     key = config.SECRET_KEY
     if not key:
@@ -109,7 +121,6 @@ def read_b64_auto(path: Path) -> str:
         return read_b64_from_enc(p)
     if p.suffix == ".txt" and p.exists():
         return p.read_text(encoding="utf-8")
-    # otomatik isim denemesi: foo.enc varsa onu, yoksa foo.txt’yi dene
     if p.with_suffix(".enc").exists():
         return read_b64_from_enc(p.with_suffix(".enc"))
     if p.with_suffix(".txt").exists():
@@ -121,13 +132,12 @@ def read_b64_auto(path: Path) -> str:
 
 
 
-
 class MainUI(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowFlags(Qt.FramelessWindowHint)
         self.setWindowTitle("DATA PLATFORM HEALTH CHECK")
-        self.setFixedSize(1080, 720)
+        self.setMinimumSize(1080, 720)
 
         main_layout = QHBoxLayout(self)
         main_layout.setContentsMargins(0, 0, 0, 0)
@@ -163,8 +173,8 @@ class MainUI(QWidget):
         """)
 
         # Sağ panele ekle (önce info, sonra stack)
-        self.right_layout.addWidget(self.server_info_frame)
-        self.right_layout.addWidget(self.stack)
+        self.right_layout.addWidget(self.server_info_frame, 0) 
+        self.right_layout.addWidget(self.stack, 1) 
         main_layout.addWidget(self.right_container)
 
         # Sayfalar
@@ -195,7 +205,7 @@ class MainUI(QWidget):
                     padding: 20px;
                 }
             """)
-            info_box.setMinimumHeight(240)
+            #info_box.setMinimumHeight(160)
 
             info_layout = QGridLayout(info_box)
             info_layout.setHorizontalSpacing(25)
@@ -210,7 +220,7 @@ class MainUI(QWidget):
                     val = rows[0][col_index]
 
                     box = QFrame()
-                    box.setMinimumWidth(300)  # 🧩 Genişlik artırıldı
+                    box.setMinimumWidth(300) 
                     box.setStyleSheet("""
                         QFrame {
                             background-color: #f9f9f9;
@@ -240,6 +250,9 @@ class MainUI(QWidget):
 
             layout.addWidget(info_box)
             self.server_info_frame.setVisible(True)
+            self.server_info_frame.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+            self.server_info_frame.setFixedHeight(self.server_info_frame.sizeHint().height())
+
 
         except Exception as e:
             import traceback
@@ -307,8 +320,8 @@ class MainUI(QWidget):
 
         # Logo
         logo = QLabel()
-        pix_path = self.get_resource_path("public/dplogo.png")
-        pix = QPixmap(pix_path)
+        pix_path = resource_path("public/dplogo.png")
+        pix = QPixmap(str(pix_path))
         logo.setPixmap(pix.scaled(360, 360, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         logo.setAlignment(Qt.AlignCenter)
 
@@ -1252,14 +1265,19 @@ class SQLServerConnectionUI(QWidget):
             return
 
         try:
+            timeout_seconds = 15
             if auth == "Windows Authentication":
                 # Windows Authentication ile bağlantı
-                self.conn_str = f"DRIVER={{{valid_driver}}};SERVER={server},1433;Trusted_Connection=yes;autocommit=True;"
+                self.conn_str = f"DRIVER={{{valid_driver}}};SERVER={server},1433;Trusted_Connection=yes;autocommit=True;timeout={timeout_seconds}"
             else:
                 # SQL Server Authentication ile bağlantı
                 login = self.login.text()
                 password = self.password.text()
-                self.conn_str = f"DRIVER={{{valid_driver}}};SERVER={server};UID={login};PWD={password};autocommit=True;"
+                self.conn_str = f"DRIVER={{{valid_driver}}};SERVER={server};UID={login};PWD={password};autocommit=True;timeout={timeout_seconds}"
+
+
+            # Bağlantı nesnesini oluştururken de timeout'u doğrudan belirtebiliriz.
+            self.connection = pyodbc.connect(self.conn_str, autocommit=True, timeout=timeout_seconds)
 
             self.connection = pyodbc.connect(self.conn_str, autocommit=True)
             cursor = self.connection.cursor()
@@ -1273,7 +1291,7 @@ class SQLServerConnectionUI(QWidget):
                 else:
                     base_path = os.path.abspath(".")
 
-                file_path = os.path.join(base_path, "src/serverinfo.txt")
+                file_path = resource_path("src/serverinfo.txt")
 
                 with open(file_path, "r", encoding="utf-8") as f:
                     server_info_sql = f.read()
@@ -1304,6 +1322,21 @@ class SQLServerConnectionUI(QWidget):
             self.log_error(e, "Tried ODBC: {valid_driver} or failed test_connection")
             QMessageBox.critical(self, "Error", f"Connection failed:\n{e}\nTried ODBC: {valid_driver}")
             return
+
+    def create_new_connection(self):
+        """Mevcut bağlantı bilgilerini kullanarak yeni, bağımsız bir veritabanı bağlantısı oluşturur."""
+        try:
+            # conn_str'nin test_connection'da zaten set edilmiş olduğunu varsayıyoruz
+            if hasattr(self, 'conn_str') and self.conn_str:
+                # Diagnostik bağlantı için çok kısa bir timeout belirle (5 saniye)
+                return pyodbc.connect(self.conn_str, autocommit=True, timeout=5)
+            else:
+                self.log_error(Exception("Connection string (conn_str) is not set."), "create_new_connection")
+                return None
+        except Exception as e:
+            self.log_error(e, "create_new_connection")
+            QMessageBox.critical(self, "Error", f"Failed to create a new diagnostic connection:\n{e}")
+            return None
 
     def get_resource_path(self, relative_path):
         try:
@@ -1407,11 +1440,12 @@ class SQLServerConnectionUI(QWidget):
             # Sheet isimlerine göre analiz yap
             for sheet_name in excel_data.sheet_names:
                 sheet_df = pd.read_excel(excel_data, sheet_name=sheet_name)
+                is_empty = sheet_df.empty
 
                 if sheet_name == "VLFCountResults":
                     #E101
                     try:
-                        rows.append({"control_column_name": "Antivirus", "status": 2})
+                        rows.append({"control_column_name": "Antivirus", "status": 2, "is_empty": is_empty})
 
                         failed = sheet_df[sheet_df['VLFCount'] > 500]
                         warning = sheet_df[(sheet_df['VLFCount'] > 250) & (sheet_df['VLFCount'] <= 500)]
@@ -1426,7 +1460,7 @@ class SQLServerConnectionUI(QWidget):
                             status = 1  # Ne failed ne warning varsa, status 1
 
                         # Durumu rows listesine ekle
-                        rows.append({"control_column_name": "VLFCount", "status": status})
+                        rows.append({"control_column_name": "VLFCount", "status": status, "is_empty": is_empty})
                     except Exception as e:
                         self.log_error(e, "VLFCountResults")
 
@@ -1441,17 +1475,17 @@ class SQLServerConnectionUI(QWidget):
                         if db_count > 10:
                             rows.append({
                                 "control_column_name": "MissingIndex",
-                                "status": 0
+                                "status": 0, "is_empty": is_empty
                             })
                         elif 5 <= db_count <= 10:
                             rows.append({
                                 "control_column_name": "MissingIndex",
-                                "status": 2
+                                "status": 2, "is_empty": is_empty
                             })
                         else:
                             rows.append({
                                 "control_column_name": "MissingIndex",
-                                "status": 1
+                                "status": 1, "is_empty": is_empty
                             })
                     except Exception as e:
                         self.log_error(e, "MissingIndex")
@@ -1469,17 +1503,17 @@ class SQLServerConnectionUI(QWidget):
                         if missing_index_count > 20:
                             rows.append({
                                 "control_column_name": "ClusteredIndex",
-                                "status": 0
+                                "status": 0, "is_empty": is_empty
                             })
                         elif 10 <= missing_index_count <= 20:
                             rows.append({
                                 "control_column_name": "ClusteredIndex",
-                                "status": 2
+                                "status": 2, "is_empty": is_empty
                             })
                         else:
                             rows.append({
                                 "control_column_name": "ClusteredIndex",
-                                "status": 1
+                                "status": 1, "is_empty": is_empty
                             })
                     except Exception as e:
                         self.log_error(e, "ClusteredIndexes")
@@ -1490,7 +1524,7 @@ class SQLServerConnectionUI(QWidget):
                         if str(version).startswith("12"):
                             rows.append({
                                 "control_column_name": "SQLServerBrowserService",
-                                "status": 3
+                                "status": 3, "is_empty": is_empty
                             })
                         else:
                             # Servis durumunu al
@@ -1500,12 +1534,12 @@ class SQLServerConnectionUI(QWidget):
                             if sql_browser_state.lower() == "running":
                                 rows.append({
                                     "control_column_name": "SQLServerBrowserService",
-                                    "status": 0
+                                    "status": 0, "is_empty": is_empty
                                 })
                             else:
                                 rows.append({
                                     "control_column_name": "SQLServerBrowserService",
-                                    "status": 1
+                                    "status": 1, "is_empty": is_empty
                                 })
                     except Exception as e:
                         self.log_error(e, "ClusteredIndexes")
@@ -1540,7 +1574,7 @@ class SQLServerConnectionUI(QWidget):
                                 status = 1  # SUCCESSFUL
                             rows.append({
                                 "control_column_name": "UpdateStats",
-                                "status": status
+                                "status": status, "is_empty": is_empty
                             })
                     except Exception as e:
                         self.log_error(e, "UpdateStats")
@@ -1569,13 +1603,13 @@ class SQLServerConnectionUI(QWidget):
                             rows.append({
                                 "control_column_name": "ReIndex",
                                 "status": status,
-                                "score": reindex_score
+                                "score": reindex_score, "is_empty": is_empty
                             })
                         else:
                             rows.append({
                                 "control_column_name": "ReIndex",
                                 "status": 0,
-                                "score": 2
+                                "score": 2, "is_empty": is_empty
                             })                          
 
 
@@ -1591,17 +1625,17 @@ class SQLServerConnectionUI(QWidget):
                         if index_count > 10:
                             rows.append({
                                 "control_column_name": "LeftoverFakeIndex",
-                                "status": 0
+                                "status": 0, "is_empty": is_empty
                             })
                         elif 3 <= index_count <= 10:
                             rows.append({
                                 "control_column_name": "LeftoverFakeIndex",
-                                "status": 2
+                                "status": 2, "is_empty": is_empty
                             })
                         else:
                             rows.append({
                                 "control_column_name": "LeftoverFakeIndex",
-                                "status": 1
+                                "status": 1, "is_empty": is_empty
                             })
                     except Exception as e:
                         self.log_error(e, "LeftoverFakeIndex")
@@ -1623,17 +1657,17 @@ class SQLServerConnectionUI(QWidget):
                         if user_count < 10:
                             rows.append({
                                 "control_column_name": "HighPriviligeLogin",
-                                "status": 1
+                                "status": 1, "is_empty": is_empty
                             })
                         elif 5 <= user_count <= 10:
                             rows.append({
                                 "control_column_name": "HighPriviligeLogin",
-                                "status": 2
+                                "status": 2, "is_empty": is_empty
                             })
                         else:
                             rows.append({
                                 "control_column_name": "HighPriviligeLogin",
-                                "status": 0
+                                "status": 0, "is_empty": is_empty
                             })
                     except Exception as e:
                         self.log_error(e, "HighPriviligeLogin")
@@ -1665,12 +1699,12 @@ class SQLServerConnectionUI(QWidget):
                         if failing_databases:
                             rows.append({
                                 "control_column_name": "CheckDB",
-                                "status": 0
+                                "status": 0, "is_empty": is_empty
                             })
                         else:
                             rows.append({
                                 "control_column_name": "CheckDB",
-                                "status": 1
+                                "status": 1, "is_empty": is_empty
                             })
                     except Exception as e:
                         self.log_error(e, "CheckDB")
@@ -1687,8 +1721,8 @@ class SQLServerConnectionUI(QWidget):
                         time_threshold = datetime.now() - timedelta(hours=6)
 
                         # Recovery Model FULL olan veritabanlarını filtrele
-                        full_recovery_dbs = DatabaseLogInfo[DatabaseLogInfo['Recovery Model'] == 'FULL'][
-                            'Database Name'].tolist()
+                        full_recovery_dbs = DatabaseLogInfo[DatabaseLogInfo['RecoveryModel'] == 'FULL'][
+                            'DatabaseName'].tolist()
 
                         # Başlangıçta tüm durumları başarılı kabul edelim
                         overall_status = 1  # Success olarak başlatıyoruz
@@ -1714,8 +1748,8 @@ class SQLServerConnectionUI(QWidget):
                                 overall_status = max(overall_status, 2)  # Warning durumuna geçiş olabilir
 
                         # Recovery Model SIMPLE olan veritabanlarını filtrele
-                        simple_recovery_dbs = DatabaseLogInfo[DatabaseLogInfo['Recovery Model'] == 'SIMPLE'][
-                            'Database Name'].tolist()
+                        simple_recovery_dbs = DatabaseLogInfo[DatabaseLogInfo['RecoveryModel'] == 'SIMPLE'][
+                            'DatabaseName'].tolist()
 
                         for db in simple_recovery_dbs:
                             db_full_backup = BackupDetails[(BackupDetails['database_name'] == db) &
@@ -1733,7 +1767,7 @@ class SQLServerConnectionUI(QWidget):
                         # Tek bir sonuç döndürme
                         rows.append({
                             "control_column_name": "RecoveryModel",
-                            "status": overall_status
+                            "status": overall_status, "is_empty": is_empty
                         })
 
                     except Exception as e:
@@ -1749,36 +1783,36 @@ class SQLServerConnectionUI(QWidget):
                         if not sheet_df.empty:
                             rows.append({
                                 "control_column_name": "EmptyPasswordLogins",
-                                "status": 0
+                                "status": 0, "is_empty": is_empty
                             })
                         else:
                             rows.append({
                                 "control_column_name": "EmptyPasswordLogins",
-                                "status": 1
+                                "status": 1, "is_empty": is_empty
                             })
                         # DF25 kontrolü: Kullanıcı adını şifre olarak kullananlar
                         if not SamePasswordLogins.empty:
                             tag = 'Failed'
                             rows.append({
                                 "control_column_name": "SamePasswordLogins",
-                                "status": 0
+                                "status": 0, "is_empty": is_empty
                             })
                         else:
                             rows.append({
                                 "control_column_name": "SamePasswordLogins",
-                                "status": 1
+                                "status": 1, "is_empty": is_empty
                             })
                         # DF26 kontrolü: Şifre policy kontrolü kapalı olanlar
                         if not PolicyNotCheckedLogins.empty:
                             tag = 'Failed'
                             rows.append({
                                 "control_column_name": "PolicyNotCheckedLogins",
-                                "status": 0
+                                "status": 0, "is_empty": is_empty
                             })
                         else:
                             rows.append({
                                 "control_column_name": "PolicyNotCheckedLogins",
-                                "status": 1
+                                "status": 1, "is_empty": is_empty
                             })
                     except Exception as e:
                         self.log_error(e, "EmptyPasswordLogins-SamePasswordLogins-PolicyNotCheckedLogins")
@@ -1791,9 +1825,8 @@ class SQLServerConnectionUI(QWidget):
                         version_number = re.search(r'\d+', sqlversion[0]).group()  # Sadece yıl kısmını al
                         cu = sheet_df['Cumulative Update']
                         # SQL Server versiyonundan ilgili CSV dosya adını oluştur
-                        base_path = os.path.dirname(os.path.abspath(__file__))
-                        csv_filename = f"spcu\\sqlserver-{version_number}.csv"
-                        csv_filename_original = os.path.join(base_path, csv_filename)
+                        csv_filename = Path("spcu") / f"sqlserver-{version_number}.csv"
+                        csv_filename_original = resource_path(csv_filename)
 
                         # CSV dosyasını oku
                         cu_data = pd.read_csv(csv_filename_original)
@@ -1818,7 +1851,7 @@ class SQLServerConnectionUI(QWidget):
                                 else:
                                     status = 1
 
-                        rows.append({"control_column_name": "SPCU", "status": status})
+                        rows.append({"control_column_name": "SPCU", "status": status, "is_empty": is_empty})
                     except Exception as e:
                         self.log_error(e, "SPCU")
                     try:
@@ -1832,7 +1865,7 @@ class SQLServerConnectionUI(QWidget):
                             else:
                                 status = 0  # SQL sürümü desteklenmiyor
                             # Durumu rows listesine ekle
-                            rows.append({"control_column_name": "SQLServerVersion", "status": status})
+                            rows.append({"control_column_name": "SQLServerVersion", "status": status, "is_empty": is_empty})
                     except Exception as e:
                         self.log_error(e, "SQLServerVersion")
 
@@ -1864,7 +1897,7 @@ class SQLServerConnectionUI(QWidget):
                                 # maxdop < cpu_cores / 2 ise ve zaten 1'di: başarılı (status zaten 1 kalır)
                             rows.append({
                                 "control_column_name": "ServerConfig",
-                                "status": status
+                                "status": status, "is_empty": is_empty
                             })
                     except Exception as e:
                         self.log_error(e, "ServerConfig")
@@ -1880,7 +1913,7 @@ class SQLServerConnectionUI(QWidget):
                             else:
                                 status = 0  # Başarısız
                             # Durumu rows listesine ekle
-                            rows.append({"control_column_name": "MinMemory", "status": status})
+                            rows.append({"control_column_name": "MinMemory", "status": status, "is_empty": is_empty})
                     except Exception as e:
                         self.log_error(e, "MinMemory")
 
@@ -1912,7 +1945,7 @@ class SQLServerConnectionUI(QWidget):
                                 else:
                                     status = 0  # Başarısız
                         # Durumu rows listesine ekle
-                        rows.append({"control_column_name": "MaxMemory", "status": status})
+                        rows.append({"control_column_name": "MaxMemory", "status": status, "is_empty": is_empty})
 
 
                     except Exception as e:
@@ -1930,7 +1963,7 @@ class SQLServerConnectionUI(QWidget):
                                 status = 0  # Başarısız
                         else:
                             status = 0
-                        rows.append({"control_column_name": "CompressionBackup", "status": status})
+                        rows.append({"control_column_name": "CompressionBackup", "status": status, "is_empty": is_empty})
                     except Exception as e:
                         self.log_error(e, "CompressionBackup")
 
@@ -1941,7 +1974,7 @@ class SQLServerConnectionUI(QWidget):
                         if str(version).startswith("12"):
                             rows.append({
                                 "control_column_name": "SQLFiles",
-                                "status": 3
+                                "status": 3, "is_empty": is_empty
                             })
                         else:
 
@@ -1951,7 +1984,7 @@ class SQLServerConnectionUI(QWidget):
                                 target_disk = disk_row['Output'][0]  # İlk harf: disk adı (C:, D: vs.)
                                 exclude_list = ['master', 'model', 'msdb']
                                 # `Database Name` sütununda exclude_list içinde olmayanları filtrele
-                                df_filtered = sheet_df[~sheet_df['Database Name'].isin(exclude_list)]
+                                df_filtered = sheet_df[~sheet_df['DatabaseName'].isin(exclude_list)]
                                 conflict_rows = df_filtered[df_filtered['physical_name'].str.startswith(target_disk)]
 
                                 if not conflict_rows.empty:
@@ -1959,7 +1992,7 @@ class SQLServerConnectionUI(QWidget):
                                 else:
                                     status = 1  # Başarılı
                                 # Durumu rows listesine ekle
-                                rows.append({"control_column_name": "SQLFiles", "status": status})
+                                rows.append({"control_column_name": "SQLFiles", "status": status, "is_empty": is_empty})
                     except Exception as e:
                         self.log_error(e, "SQLFiles")
 
@@ -1969,7 +2002,7 @@ class SQLServerConnectionUI(QWidget):
                     try:
                         # Templog hariç tempdb data dosyaları
                         temp_data_files = sheet_df[
-                            (sheet_df['Database Name'].str.lower() == 'tempdb') &
+                            (sheet_df['DatabaseName'].str.lower() == 'tempdb') &
                             (~sheet_df['name'].str.lower().str.contains('templog')) &
                             (sheet_df['type_desc'].str.upper() == 'ROWS')
                             ]
@@ -1981,7 +2014,7 @@ class SQLServerConnectionUI(QWidget):
                         tempdb_disks = temp_data_files['physical_name'].str.extract(r'(^[A-Z]:)')[0].unique()
                         # diğer veritabanı dosyaları (tempdb olmayanlar)
                         other_db_disks = sheet_df[
-                            sheet_df['Database Name'].str.lower() != 'tempdb'
+                            sheet_df['DatabaseName'].str.lower() != 'tempdb'
                             ]['physical_name'].str.extract(r'(^[A-Z]:)')[0].unique()
                         # disk karşılaştırması
                         separate_disk = not any(disk in other_db_disks for disk in tempdb_disks)
@@ -1990,7 +2023,7 @@ class SQLServerConnectionUI(QWidget):
                             status = 1  # Başarılı
                         else:
                             status = 0  # Başarısız
-                        rows.append({"control_column_name": "TempDB", "status": status})
+                        rows.append({"control_column_name": "TempDB", "status": status, "is_empty": is_empty})
                     except Exception as e:
                         self.log_error(e, "SQLFiles")
 
@@ -2016,7 +2049,7 @@ class SQLServerConnectionUI(QWidget):
                         else:
                             status = 1  # Başarılı
                         # Durumu rows listesine ekle
-                        rows.append({"control_column_name": "DatabaseSize", "status": status})
+                        rows.append({"control_column_name": "DatabaseSize", "status": status, "is_empty": is_empty})
                     except Exception as e:
                         self.log_error(e, "DatabaseSize")
 
@@ -2034,7 +2067,7 @@ class SQLServerConnectionUI(QWidget):
                             else:
                                 status = 1  # Başarılı
                             # Durumu rows listesine ekle
-                            rows.append({"control_column_name": "Deadlock", "status": status})
+                            rows.append({"control_column_name": "Deadlock", "status": status, "is_empty": is_empty})
                     except Exception as e:
                         self.log_error(e, "DatabaseSize")
 
@@ -2042,14 +2075,14 @@ class SQLServerConnectionUI(QWidget):
                     # E122
                     try:
                         non_checksum_dbs = sheet_df[
-                            sheet_df['Page Verify Option'] != 'CHECKSUM']
+                            sheet_df['PageVerifyOption'] != 'CHECKSUM']
 
                         if non_checksum_dbs.empty:
                             status = 1  # Başarılı
                         else:
                             status = 0  # Başarısız
                         # Durumu rows listesine ekle
-                        rows.append({"control_column_name": "PageVerify", "status": status})
+                        rows.append({"control_column_name": "PageVerify", "status": status, "is_empty": is_empty})
                     except Exception as e:
                         self.log_error(e, "PageVerifyInfo")
 
@@ -2057,15 +2090,15 @@ class SQLServerConnectionUI(QWidget):
                     try:
                         # E123
                         # Master veritabanının uyumluluk seviyesini referans olarak belirle
-                        reference_level = sheet_df[sheet_df['Database Name'] == 'master'][
-                            'DB Compatibility Level'].iloc[0]
+                        reference_level = sheet_df[sheet_df['DatabaseName'] == 'master'][
+                            'DBCompatibilityLevel'].iloc[0]
 
                         # FAILED ve WARNING durumlarını belirle
                         failed_dbs = []
                         warning_dbs = []
                         success_dbs = []
                         for index, row in sheet_df.iterrows():
-                            diff = abs(row['DB Compatibility Level'] - reference_level)
+                            diff = abs(row['DBCompatibilityLevel'] - reference_level)
                             if diff > 20:
                                 failed_dbs.append(row)
                             elif 10 <= diff <= 20:
@@ -2083,7 +2116,7 @@ class SQLServerConnectionUI(QWidget):
                         # Durumu rows listesine ekle
                         status = 0 if tag == 'Failed' else (2 if tag == 'Warning' else 1)
 
-                        rows.append({"control_column_name": "CompatibilityLevel", "status": status})
+                        rows.append({"control_column_name": "CompatibilityLevel", "status": status, "is_empty": is_empty})
                     except Exception as e:
                         self.log_error(e, "CompatibilityLevel")
 
@@ -2096,7 +2129,7 @@ class SQLServerConnectionUI(QWidget):
                             status = 1  # Boşsa başarılı
                         rows.append({
                             "control_column_name": "ServiceAccountPermission",
-                            "status": status
+                            "status": status, "is_empty": is_empty
                         })
                     except Exception as e:
                         self.log_error(e, "PermissionResults")
@@ -2110,7 +2143,7 @@ class SQLServerConnectionUI(QWidget):
                             status = 1  # Boşsa başarılı
                         rows.append({
                             "control_column_name": "BuiltinAdmin",
-                            "status": status
+                            "status": status, "is_empty": is_empty
                         })
                     except Exception as e:
                         self.log_error(e, "BuiltinAdmin")
@@ -2119,7 +2152,7 @@ class SQLServerConnectionUI(QWidget):
                     # E406
                     try:
                         if not sheet_df.empty:
-                            login_mode = str(sheet_df['Login Mode'].iloc[0]).lower()
+                            login_mode = str(sheet_df['LoginMode'].iloc[0]).lower()
 
                             if 'mixed mode' in login_mode:
                                 status = 2  # Warning
@@ -2132,7 +2165,7 @@ class SQLServerConnectionUI(QWidget):
 
                         rows.append({
                             "control_column_name": "SQLServerAuthentication",
-                            "status": status
+                            "status": status, "is_empty": is_empty
                         })
                     except Exception as e:
                         self.log_error(e, "SQLServerAuthentication")
@@ -2148,7 +2181,7 @@ class SQLServerConnectionUI(QWidget):
 
                         rows.append({
                             "control_column_name": "WaitStats",
-                            "status": status
+                            "status": status, "is_empty": is_empty
                         })
                     except Exception as e:
                         self.log_error(e, "WaitStats")
@@ -2163,7 +2196,7 @@ class SQLServerConnectionUI(QWidget):
 
                         rows.append({
                             "control_column_name": "ExpensiveQueries",
-                            "status": status
+                            "status": status, "is_empty": is_empty
                         })
                     except Exception as e:
                         self.log_error(e, "ExpensiveQueries")
@@ -2178,9 +2211,9 @@ class SQLServerConnectionUI(QWidget):
                             all_dba = long_running_df['JobName'].astype(str).str.lower().str.startswith("dba").all()
 
                             if all_dba:
-                                rows.append({"control_column_name": "JobHistory", "status": 1})
+                                rows.append({"control_column_name": "JobHistory", "status": 1, "is_empty": is_empty})
                             else:
-                                rows.append({"control_column_name": "JobHistory", "status": 0})
+                                rows.append({"control_column_name": "JobHistory", "status": 0, "is_empty": is_empty})
                         
                         else:
                             if not sheet_df.empty:
@@ -2227,7 +2260,7 @@ class SQLServerConnectionUI(QWidget):
                                 else:
                                     status = 1
 
-                            rows.append({"control_column_name": "JobHistory", "status": status})
+                            rows.append({"control_column_name": "JobHistory", "status": status, "is_empty": is_empty})
 
                     except Exception as e:
                         self.log_error(e, "JobHistory")
@@ -2244,7 +2277,7 @@ class SQLServerConnectionUI(QWidget):
                             all_dba = long_running_df['JobName'].astype(str).str.lower().str.startswith("dba").all()
 
                             if all_dba:
-                                rows.append({"control_column_name": "JobHistory", "status": 1})
+                                rows.append({"control_column_name": "JobHistory", "status": 1, "is_empty": is_empty})
                                 continue
 
                         high_privileges = ['sysadmin', 'serveradmin', 'db_owner']
@@ -2265,8 +2298,8 @@ class SQLServerConnectionUI(QWidget):
                                 status = 2  # Low privileges found, warning status
 
                         if not issue_found:
-                            rows.append({"control_column_name": "DisableLogins", "status": 1})
-                        rows.append({"control_column_name": "DisableLogins", "status": status})
+                            rows.append({"control_column_name": "DisableLogins", "status": 1, "is_empty": is_empty})
+                        rows.append({"control_column_name": "DisableLogins", "status": status, "is_empty": is_empty})
                     except Exception as e:
                         self.log_error(e, "DisableLogins")
 
@@ -2274,7 +2307,7 @@ class SQLServerConnectionUI(QWidget):
                     # E126
                     try:
                         if 'Output' not in sheet_df.columns:
-                            rows.append({"control_column_name": "PowerPlan", "status": 0, })
+                            rows.append({"control_column_name": "PowerPlan", "status": 0, "is_empty": is_empty })
 
                         power_scheme = sheet_df['Output'].iloc[0].lower()  # Get the output value from the first row
                         
@@ -2285,7 +2318,7 @@ class SQLServerConnectionUI(QWidget):
                             status = 2  # Incorrect power scheme, warning status
 
                         # Append the result and message to the rows list
-                        rows.append({"control_column_name": "PowerPlan", "status": status})
+                        rows.append({"control_column_name": "PowerPlan", "status": status, "is_empty": is_empty})
                     except Exception as e:
                         self.log_error(e, f"PowerPlan {power_scheme}")
 
@@ -2301,7 +2334,7 @@ class SQLServerConnectionUI(QWidget):
                             else:
                                 status = 1  # No orphan users found after checking, successful status
                             # Append the overall status to the rows list
-                        rows.append({"control_column_name": "OrphanUser", "status": status})
+                        rows.append({"control_column_name": "OrphanUser", "status": status, "is_empty": is_empty})
                     except Exception as e:
                         self.log_error(e, "OrphanUser")
 
@@ -2315,7 +2348,7 @@ class SQLServerConnectionUI(QWidget):
                         else:
                             status = 0  # Başarısız
                         # Durumu rows listesine ekle
-                        rows.append({"control_column_name": "AutoClose", "status": status})
+                        rows.append({"control_column_name": "AutoClose", "status": status, "is_empty": is_empty})
                     except Exception as e:
                         self.log_error(e, "AutoClose")
 
@@ -2323,11 +2356,11 @@ class SQLServerConnectionUI(QWidget):
                     # E129
                     try:
                         if sheet_df.empty:
-                            status = 0  # Standalone modunda çalışıldığını belirten status
+                            status = 2  
                         else:
                             status = 1  # Always On modunun aktif olduğunu belirten status
                         # Durumu rows listesine ekle
-                        rows.append({"control_column_name": "AlwaysOn", "status": status})
+                        rows.append({"control_column_name": "AlwaysOn", "status": status, "is_empty": is_empty})
                     except Exception as e:
                         self.log_error(e, "AlwaysOn")
 
@@ -2349,10 +2382,10 @@ class SQLServerConnectionUI(QWidget):
                         if unique_databases:
                             status = 0  # Full Backup eksik olan veritabanları için durum
                             rows.append({"control_column_name": "BackupManagement"
-                                            , "status": status})
+                                            , "status": status, "is_empty": is_empty})
                         else:
                             status = 1  # Tüm veritabanlarında Full Backup mevcut
-                            rows.append({"control_column_name": "BackupManagement", "status": status})
+                            rows.append({"control_column_name": "BackupManagement", "status": status, "is_empty": is_empty})
                     except Exception as e:
                         self.log_error(e, "BackupManagement")
 
@@ -2361,7 +2394,7 @@ class SQLServerConnectionUI(QWidget):
                     try:
                         if sheet_df.empty:
                             # Veri bulunmadığında durumu rows listesine ekle
-                            rows.append({"control_column_name": "DbGrowth", "status": 0})
+                            rows.append({"control_column_name": "DbGrowth", "status": 0, "is_empty": is_empty})
                         else:
                             # İlgili sütunları al (DatabaseName hariç)
                             columns = [col for col in sheet_df.columns if col != "DatabaseName"]
@@ -2382,17 +2415,15 @@ class SQLServerConnectionUI(QWidget):
                             # Tüm değişim oranlarına bakarak genel bir durum değerlendirmesi yap
                             if all_changes:
                                 max_change = max(all_changes)
-                                if max_change < 5:
+                                if max_change < 20:
                                     status = 1
-                                elif 5 <= max_change < 15:
-                                    status = 2
                                 else:
-                                    status = 0
+                                    status = 2
                             else:
                                 status = 1  # Değişim olmadığı varsayılır
 
                             # Son durumu rows listesine tek bir kayıt olarak ekle
-                            rows.append({"control_column_name": "DbGrowth", "status": status})
+                            rows.append({"control_column_name": "DbGrowth", "status": status, "is_empty": is_empty})
                     except Exception as e:
                         self.log_error(e, "DbGrowth")
 
@@ -2406,7 +2437,7 @@ class SQLServerConnectionUI(QWidget):
                         if str(version).startswith("12"):
                             rows.append({
                                 "control_column_name": "SystemDrive",
-                                "status": 3
+                                "status": 3, "is_empty": is_empty
                             })
                         else:
                             DatabaseFileInfo = pd.read_excel(excel_data, sheet_name="DatabaseFileInfo")
@@ -2415,7 +2446,7 @@ class SQLServerConnectionUI(QWidget):
                             # Sadece LOG olan ve sistem veritabanı olmayanlar
                             log_files = DatabaseFileInfo[
                                 (DatabaseFileInfo["type_desc"].str.upper() == "LOG") &
-                                (~DatabaseFileInfo["Database Name"].str.lower().isin([db.lower() for db in system_dbs]))
+                                (~DatabaseFileInfo["DatabaseName"].str.lower().isin([db.lower() for db in system_dbs]))
                                 ]
                             # System drive belirle (örneğin "C:")
                             system_drive = sheet_df.iloc[0, 0].strip().upper()
@@ -2431,7 +2462,7 @@ class SQLServerConnectionUI(QWidget):
                             status = 0 if incorrect_found else 1
                             rows.append({
                                 "control_column_name": "LogFiles",
-                                "status": status
+                                "status": status, "is_empty": is_empty
                             })
                     except Exception as e:
                         self.log_error(e, "LogFiles")
@@ -2444,18 +2475,18 @@ class SQLServerConnectionUI(QWidget):
                         system_databases = ["msdb", "model", "master"]
 
                         # Sistem veritabanlarına ait log veya data dosyalarını filtrele
-                        system_db_files = sheet_df[sheet_df["Database Name"].isin(system_databases)]
+                        system_db_files = sheet_df[sheet_df["DatabaseName"].isin(system_databases)]
 
                         # Fiziksel yolları al ve disk sürücülerini çıkar
                         disk_drives = system_db_files["physical_name"].apply(lambda x: x.split(":")[0] + ":").unique()
 
                         # Eğer tek bir disk varsa, sistem veritabanları aynı disktedir
                         if len(disk_drives) == 1:
-                            rows.append({"control_column_name": "SystemFiles", "status": 1})
+                            rows.append({"control_column_name": "SystemFiles", "status": 1, "is_empty": is_empty})
                         else:
                             rows.append({
                                 "control_column_name": "SystemFiles",
-                                "status": 0
+                                "status": 0, "is_empty": is_empty
                             })
                     except Exception as e:
                         self.log_error(e, "SystemFiles")
@@ -2485,24 +2516,24 @@ class SQLServerConnectionUI(QWidget):
                             if [socket_count, logical_cpu] in core_socket_special:
                                 rows.append({
                                     "control_column_name": "CPU",
-                                    "status": 1
+                                    "status": 1, "is_empty": is_empty
                                 })
                             else:
                                 # Kontroller
                                 if (core_socket_rate == 8 and logical_cpu > 8) or (logical_cpu <= 4 and socket_count > 1):
                                     rows.append({
                                         "control_column_name": "CPU",
-                                        "status": 1
+                                        "status": 1, "is_empty": is_empty
                                     })
                                 else:
                                     rows.append({
                                         "control_column_name": "CPU",
-                                        "status": 2
+                                        "status": 2, "is_empty": is_empty
                                     })
                         else:
                             rows.append({
                                 "control_column_name": "CPU",
-                                "status": 2
+                                "status": 2, "is_empty": is_empty
                                 })                           
 
                             
@@ -2535,7 +2566,7 @@ class SQLServerConnectionUI(QWidget):
                                 status = 1
                         rows.append({
                             "control_column_name": "ServiceAccount",
-                            "status": status
+                            "status": status, "is_empty": is_empty
                         })
                     except Exception as e:
                         self.log_error(e, "ServiceAccount")
@@ -2552,17 +2583,17 @@ class SQLServerConnectionUI(QWidget):
                         if sa_name.lower() == "sa":
                             rows.append({
                                 "control_column_name": "SaAccount",
-                                "status": 0
+                                "status": 0, "is_empty": is_empty
                             })
                         elif sa_status.lower() == "enabled":
                             rows.append({
                                 "control_column_name": "SaAccount",
-                                "status": 0
+                                "status": 0, "is_empty": is_empty
                             })
                         else:
                             rows.append({
                                 "control_column_name": "SaAccount",
-                                "status": 1
+                                "status": 1, "is_empty": is_empty
                             })
                     except Exception as e:
                         self.log_error(e, "SaAccount")
@@ -2573,7 +2604,7 @@ class SQLServerConnectionUI(QWidget):
                         if str(version).startswith("12"):
                             rows.append({
                                 "control_column_name": "XpCmdShell",
-                                "status": 3
+                                "status": 3, "is_empty": is_empty
                             })
                         else:
                             # xp_cmdshell durumunu kontrol et
@@ -2582,12 +2613,12 @@ class SQLServerConnectionUI(QWidget):
                             if xp_cmdshell_status == 1:
                                 rows.append({
                                     "control_column_name": "XpCmdShell",
-                                    "status": 0
+                                    "status": 0, "is_empty": is_empty
                                 })
                             else:
                                 rows.append({
                                     "control_column_name": "XpCmdShell",
-                                    "status": 1
+                                    "status": 1, "is_empty": is_empty
                                 })
                     except Exception as e:
                         self.log_error(e, "XpCmdShell")
@@ -2599,7 +2630,7 @@ class SQLServerConnectionUI(QWidget):
                         if sheet_df.empty:
                             rows.append({
                                 "control_column_name": "BadIndex",
-                                "status": 1
+                                "status": 1, "is_empty": is_empty
                             })
                         else:
                             # Database bazlı gruplama (TableName üzerinden)
@@ -2617,12 +2648,12 @@ class SQLServerConnectionUI(QWidget):
 
                                 rows.append({
                                     "control_column_name": "BadIndex",
-                                    "status": 0
+                                    "status": 0, "is_empty": is_empty
                                 })
                             else:
                                 rows.append({
                                     "control_column_name": "BadIndex",
-                                    "status": 1
+                                    "status": 1, "is_empty": is_empty
                                 })
                     except Exception as e:
                         self.log_error(e, "BadIndex")
@@ -2636,7 +2667,7 @@ class SQLServerConnectionUI(QWidget):
                         else:
                             status = 0  # Başarısız
                         # Durumu rows listesine ekle
-                        rows.append({"control_column_name": "AutoShrink", "status": status})
+                        rows.append({"control_column_name": "AutoShrink", "status": status, "is_empty": is_empty})
                     except Exception as e:
                         self.log_error(e, "AutoShrink")
             
@@ -2680,20 +2711,20 @@ class SQLServerConnectionUI(QWidget):
                 # rows listesine sonucu ekle
                 rows.append({
                     "control_column_name": "Storage",
-                    "status": status
+                    "status": status,
+                    "is_empty": False
                 })
             except Exception as e:
                 self.log_error(e,"storage")
 
             # Create DataFrame from rows
-            summary_df = pd.DataFrame(rows, columns=["control_column_name", "status", "score"])
+            summary_df = pd.DataFrame(rows, columns=["control_column_name", "status", "score", "is_empty"])
 
             return summary_df
         except Exception as e:
             self.log_error(e, "generate_dataframe_from_excel")
             QMessageBox.critical(self, "Error", f"Export to Excel failed:\n{e}")
             return
-
 
     def summarize_dataframe(self, grouped_df):
         try:
@@ -2717,20 +2748,15 @@ class SQLServerConnectionUI(QWidget):
             """
             Group the DataFrame into categories for better organization in the PDF report.
             """
+
+            exclude_from_star = ["OrphanUser", "PolicyNotCheckedLogins", "SamePasswordLogins", "ServerLogins", "EmptyPasswordLogins", "BuiltinAdmin",]
+
             group_mapping = {
                 "SQL Server Configuration": ["Storage",
                                                 "MaxMemory", "CPU",
                                              "MinMemory", "SQLFiles", "TempDB", "LogFiles",
                                              "CompressionBackup", "ServerConfig", "SystemFiles","HighAvailability", "SPCU", "SQLServerVersion", "OSPerformance", "Antivirus",
                                      "Local Security", "IOPerformance", "AlwaysOn"],
-                "VM Configuration": [],
-                "Performance": ["Deadlock", "JobHistory", "PowerPlan","WaitStats", "VLFCount"],
-                "Security": ["SQLServerAuthentication","HighPriviligeLogin", "EmptyPasswordLogins", "SamePasswordLogins",
-                             "PolicyNotCheckedLogins", "ServerLogins", "DisableLogins", "ServiceAccount",
-                             "ServiceAccountPermission", "SaAccount", "BuiltinAdmin", "OrphanUser",
-                             "ServerAuthenticationMode", "ComplexPassword", "SameSQLUsernameAsPassword", "XpCmdShell"],
-                "Query Performance": ["UpdateStats", "ReIndex", "LeftoverFakeIndex", "ClusteredIndex", "MissingIndex",
-                                      "BadIndex", "SQLServerBrowserService"],
                 "Database Config": [
                     "DatabaseSize",
                     "BackupManagement",
@@ -2742,9 +2768,16 @@ class SQLServerConnectionUI(QWidget):
                     "RecoveryModel",
                     "ExpensiveQueries",
                     "DbGrowth"
-
-
                 ],
+                "VM Configuration": [],
+                "Performance": ["Deadlock", "JobHistory", "PowerPlan","WaitStats", "VLFCount"],
+                "Security": ["SQLServerAuthentication","HighPriviligeLogin", "EmptyPasswordLogins", "SamePasswordLogins",
+                             "PolicyNotCheckedLogins", "ServerLogins", "DisableLogins", "ServiceAccount",
+                             "ServiceAccountPermission", "SaAccount", "BuiltinAdmin", "OrphanUser",
+                             "ServerAuthenticationMode", "ComplexPassword", "SameSQLUsernameAsPassword", "XpCmdShell"],
+                "Query Performance": ["UpdateStats", "ReIndex", "LeftoverFakeIndex", "ClusteredIndex", "MissingIndex",
+                                      "BadIndex", "SQLServerBrowserService"],
+
             }
 
             grouped_data = []
@@ -2763,12 +2796,16 @@ class SQLServerConnectionUI(QWidget):
                             status = "Failed"
 
                         # İsimleri temizle
-                        item = re.sub(r'^SecHC_', '', item)
-                        item = re.sub(r'^SecHc_', '', item)
+                        item_name = re.sub(r'^SecHC_', '', item)
+                        item_name = re.sub(r'^SecHc_', '', item_name)
+
+                        # Boş sheet kontrolü ve (*) ekleme (YENİ KONTROL EKLENDİ)
+                        if not row['is_empty'].empty and row['is_empty'].iloc[0] and item_name not in exclude_from_star:
+                            item_name += " (*)"
 
 
                         # Sonuçları listeye ekle
-                        grouped_data.append([group, item, status])
+                        grouped_data.append([group, item_name, status])
 
             # Convert to DataFrame for easier handling
             grouped_df = pd.DataFrame(grouped_data, columns=["Group", "Description", "Status"])
@@ -2778,7 +2815,7 @@ class SQLServerConnectionUI(QWidget):
         except Exception as e:
             self.log_error(e,"group_dataframe")
             return
-
+            
     def create_gauge_chart(self, value, category, save_path):
         try:
             if value > 65:
@@ -2896,10 +2933,8 @@ class SQLServerConnectionUI(QWidget):
             return
     def add_watermark_to_pdf(self,input_pdf, output_pdf):
         try:
-            base_path = os.path.dirname(os.path.abspath(__file__))
+            watermark_image = resource_path("public/dplogo.png")
 
-            # Watermark dosyasının yolu (main.py ile aynı dizinde)
-            watermark_image = os.path.join(base_path, "public/dplogo.png")
             # Mevcut PDF'yi oku
             existing_pdf = PdfReader(input_pdf)
             total_pages = len(existing_pdf.pages)  # Mevcut PDF'deki toplam sayfa sayısını al
@@ -2958,7 +2993,7 @@ class SQLServerConnectionUI(QWidget):
             QApplication.processEvents()
             time.sleep(0.5)
             QApplication.processEvents()  # UI güncellenmesini sağla
-            font_path = self.get_resource_path("arialbd.ttf")
+            font_path = resource_path("arialbd.ttf")
             pdfmetrics.registerFont(TTFont('ArialBlack', font_path))
             summary_df = self.generate_dataframe_from_excel(excel_path)
             grouped_df = self.group_dataframe(summary_df)
@@ -3479,41 +3514,153 @@ class SQLServerConnectionUI(QWidget):
             self.log_error(e, 'extract_table_names')
             return
 
-    def run_scripts_and_export(self):
+
+
+    def _process_single_script(self, connection, encoded_script, writer, used_sheet_names, script_name_for_log="script", write_to_excel=True):
+        """
+        Tek bir şifrelenmiş SQL betiğini çalıştırır ve sonucunu Excel'e yazar (eğer istenirse).
+        Belirtilen 'connection' nesnesini kullanır.
+        """
+        sheet_was_added = False
+        if not connection:
+            self.log_error(Exception("Database connection is not valid."), f"_process_single_script for {script_name_for_log}")
+            return False
 
         try:
+            # DEĞİŞİKLİK: Artık self.connection değil, parametreden gelen bağlantıyı kullanıyoruz.
+            cursor = connection.cursor()
+            decoded_bytes = base64.b64decode(encoded_script)
+            decoded_script = decoded_bytes.decode('utf-8-sig', errors='ignore')
+
+            try:
+                statements = decoded_script.split("GO")
+                for statement in statements:
+                    statement = statement.strip()
+                    if statement:
+                        cursor.execute(statement)
+            except Exception as e:
+                self.log_error(e, f"Whole script execution error in {script_name_for_log}")
+
+            select_statements = re.findall(r"(SELECT\s+\*.*?FROM\s+#\w+;)", decoded_script, re.IGNORECASE)
+            table_names = self.extract_table_names(decoded_script)
+
+            for i, select_query in enumerate(select_statements):
+
+                if "dp_00" in script_name_for_log:
+                    main_script_name = script_name_for_log.replace('dp_00_after_', '')
+                    print(f"\n[KONTROL] '{main_script_name}' betiğinden sonra block'lanma durumu kontrol ediliyor...")
+
+                try:
+                    cursor.execute(select_query)
+
+                    if cursor.description:
+                        columns = [desc[0] for desc in cursor.description]
+                        rows = cursor.fetchall()
+                        data = pd.DataFrame.from_records(rows, columns=columns)
+
+                        if "dp_00" in script_name_for_log:
+                            if not data.empty and 'waiter_spid' in data.columns:
+                                print("--------------------------------------------------")
+                                print("!!! UYARI: BLOCK'LANMA TESPİT EDİLDİ !!!")
+                                print(data[['waiter_spid', 'blocker_spid', 'waiter_login','program_name', 'wait_seconds', 'db_name']].to_string(index=False))
+                                print("--------------------------------------------------")
+
+                                # --- POPUP KODU ---
+                                blocker_info = data.iloc[0]
+                                QMessageBox.warning(self, "Blocking Tespit Edildi", 
+                                                    f"Veritabanında bir kilitlenme (blocking) tespit edildi.\n\n"
+                                                    f"Bekleyen (Waiter) SPID: {blocker_info['waiter_spid']}\n"
+                                                    f"Engelleyen (Blocker) SPID: {blocker_info['blocker_spid']}\n"
+                                                    f"Veritabanı: {blocker_info['db_name']}\n"
+                                                    f"Bekleme Süresi (sn): {blocker_info['wait_seconds']}\n\n"
+                                                    "Uygulama devam edecek ancak bu durum performansı etkileyebilir.")
+                                # --- POPUP KODU SONU ---
+
+                        if write_to_excel:
+                            table_name = table_names[i] if i < len(table_names) else f"QueryOutput{i + 1}"
+                            original_table_name = table_name
+                            count = 1
+                            while table_name in used_sheet_names:
+                                table_name = f"{original_table_name}_{count}"
+                                count += 1
+                            used_sheet_names.add(table_name)
+
+                            if not data.empty or columns:
+                                data.to_excel(writer, sheet_name=table_name[:31], index=False, header=True)
+                                sheet_was_added = True
+
+                    clean_key = re.sub(r"SELECT \* FROM #*", "", select_query)
+                    self.main_ui.checklist_page.update_list(clean_key, True)
+
+                except pyodbc.ProgrammingError as e:
+                    if "Invalid object name" in str(e) and "#BlockingInfo" in select_query:
+                        print("--- Aktif bir block'lanma bulunamadı. (Tablo boştu ve temizlendi)")
+                        pass
+                    else:
+                        self.log_error(e, f"Data fetch error for query: {select_query}")
+                except pyodbc.OperationalError as e:
+                    if "timeout" in str(e).lower():
+                        if "dp_00" in script_name_for_log:
+                            main_script_name = script_name_for_log.replace('dp_00_after_', '')
+                            print("--------------------------------------------------")
+                            print(f"!!! UYARI: '{main_script_name}' sonrası blocking kontrolü zaman aşımına uğradı. Sunucuda ağır bir kilitlenme olabilir.")
+                            print("--------------------------------------------------")
+
+                            # --- POPUP KODU ---
+                            QMessageBox.warning(self, "Kontrol Zaman Aşımına Uğradı",
+                                                f"'{main_script_name}' betiği sonrası yapılan blocking kontrolü zaman aşımına uğradı.\n\n"
+                                                "Bu durum, sunucuda genel bir yavaşlık veya ağır bir kilitlenme olduğuna işaret edebilir. "
+                                                "Uygulama devam edecek.")
+                            # --- POPUP KODU SONU ---
+                    else:
+                        self.log_error(e, f"Operational error for query: {select_query}")
+                except Exception as e:
+                    self.log_error(e, f"General error during SELECT in {script_name_for_log}")
+
+                time.sleep(0.1)
+
+        except Exception as e:
+            self.log_error(e, f"General error in _process_single_script for {script_name_for_log}")
+
+        return sheet_was_added
+
+
+    def run_scripts_and_export(self):
+        diag_connection = None  # Diagnostik bağlantıyı başta tanımla
+        try:
+            # --- Betik okuma kısmı (Aynı kalıyor) ---
             if getattr(sys, 'frozen', False):
-                base_path = pathlib.Path(sys._MEIPASS)  # paket içindeki temp klasör
+                base_path = pathlib.Path(sys._MEIPASS)
             else:
                 base_path = pathlib.Path(__file__).resolve().parent
 
             src_dir = base_path / "src"
-            dp_10 = read_b64_auto(src_dir / "dp_10.enc")
-            dp_02 = read_b64_auto(src_dir / "dp_02.enc")
-            dp_03 = read_b64_auto(src_dir / "dp_03.enc")
-            dp_05 = read_b64_auto(src_dir / "dp_05.enc")
-            dp_06 = read_b64_auto(src_dir / "dp_06.enc")
-            dp_07 = read_b64_auto(src_dir / "dp_07.enc")
-            dp_15 = read_b64_auto(src_dir / "dp_15.enc")
-            dp_08 = read_b64_auto(src_dir / "dp_08.enc")
-            dp_09 = read_b64_auto(src_dir / "dp_09.enc")
-            dp_14 = read_b64_auto(src_dir / "dp_14.enc")
-            dp_13 = read_b64_auto(src_dir / "dp_13.enc")
-            dp_04 = read_b64_auto(src_dir / "dp_04.enc")
-            dp_12 = read_b64_auto(src_dir / "dp_12.enc")
-            dp_01 = read_b64_auto(src_dir / "dp_01.enc")
-            dp_11 = read_b64_auto(src_dir / "dp_11.enc")
-            dp_16 = read_b64_auto(src_dir / "dp_16.enc")
-            
+            dp_01 = read_b64_auto(resource_path("src/dp_01.enc"))
+            dp_02 = read_b64_auto(resource_path("src/dp_02.enc"))
+            dp_03 = read_b64_auto(resource_path("src/dp_03.enc"))
+            dp_04 = read_b64_auto(resource_path("src/dp_04.enc"))
+            dp_05 = read_b64_auto(resource_path("src/dp_05.enc"))
+            dp_06 = read_b64_auto(resource_path("src/dp_06.enc"))
+            dp_07 = read_b64_auto(resource_path("src/dp_07.enc"))
+            dp_08 = read_b64_auto(resource_path("src/dp_08.enc"))
+            dp_09 = read_b64_auto(resource_path("src/dp_09.enc"))
+            dp_10 = read_b64_auto(resource_path("src/dp_10.enc"))
+            dp_11 = read_b64_auto(resource_path("src/dp_11.enc"))
+            dp_12 = read_b64_auto(resource_path("src/dp_12.enc"))
+            dp_13 = read_b64_auto(resource_path("src/dp_13.enc"))
+            dp_14 = read_b64_auto(resource_path("src/dp_14.enc"))
+            dp_15 = read_b64_auto(resource_path("src/dp_15.enc"))
+            dp_test = read_b64_auto(resource_path("src/dp_16_test.enc"))
+            dp_00_blocking = read_b64_auto(resource_path("src/dp_00.enc"))
+            dp_99_cleanup = read_b64_auto(resource_path("src/dp_99.enc"))
+
+            # --- Dosya yolu ve arayüz hazırlığı (Aynı kalıyor) ---
             self.main_ui.server_info_frame.setVisible(False)
             username = self.server_name.text()
-            valid_username = username.replace("/", "_").replace("\\", "_").replace(":", "_").replace("*", "_").replace(
-                "?", "_").replace("\"", "_").replace("<", "_").replace(">", "_").replace("|", "_")
-
+            valid_username = re.sub(r'[\\/*?:"<>|]', "_", username)
             rundate = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
             file_name = f"{valid_username}_{rundate}.xlsx"
 
-            # Programın çalıştığı yerdeki 'csv' klasörünün yolu
             if getattr(sys, 'frozen', False):
                 base_path = os.path.dirname(sys.executable)
             else:
@@ -3521,107 +3668,78 @@ class SQLServerConnectionUI(QWidget):
             csv_dir = os.path.join(base_path, "csv")
             os.makedirs(csv_dir, exist_ok=True)
 
-            # Kullanıcıdan kaydetme konumunu seçmesini iste
             options = QFileDialog.Options()
             options |= QFileDialog.DontUseNativeDialog
             file_path, _ = QFileDialog.getSaveFileName(self, "Save Report", os.path.join(csv_dir, file_name),
-                                                       "Excel Files (*.xlsx);;All Files (*)", options=options)
+                                                      "Excel Files (*.xlsx);;All Files (*)", options=options)
             if not file_path:
-                return  # Kullanıcı "Cancel" dediyse işlemi iptal et
+                return
 
-            output_path = file_path  # Kullanıcının seçtiği dosya yolu
+            output_path = file_path
             used_sheet_names = set()
-
 
             self.main_ui.checklist_page.set_output_path(output_path)
             self.main_ui.stack.setCurrentWidget(self.main_ui.checklist_page)
 
-            encoded_scripts = [dp_01,dp_02,dp_03,dp_04,dp_05,dp_06, dp_07, dp_08,dp_09,dp_10,dp_11,dp_12,dp_16,dp_13,dp_14,dp_15]
+            main_scripts = {
+                "dp_01": dp_01, "dp_test":dp_test, "dp_02": dp_02, "dp_03": dp_03,"dp_15": dp_15, "dp_04": dp_04,
+                "dp_05": dp_05, "dp_06": dp_06, "dp_07": dp_07, "dp_08": dp_08,
+                "dp_09": dp_09, "dp_10": dp_10, "dp_11": dp_11, "dp_12": dp_12,
+                "dp_13": dp_13, "dp_14": dp_14
+            }
+
+            # DEĞİŞİKLİK: Diagnostik bağlantıyı oluştur
+            diag_connection = self.create_new_connection()
+            if not diag_connection:
+                # Hata mesajı zaten create_new_connection içinde gösterildi.
+                return
 
             with pd.ExcelWriter(output_path, engine='openpyxl') as writer:
-                sheet_added = False
-                for encoded_script in encoded_scripts:
-                    cursor = self.connection.cursor()
-                    decoded_bytes = base64.b64decode(encoded_script)
-                    detected = chardet.detect(decoded_bytes)
-                    encoding = detected.get('encoding', 'utf-8')
-                    decoded_script = decoded_bytes.decode(encoding, errors='ignore')
-                    statements = decoded_script.split("GO")
-                    select_statements = re.findall(r"(SELECT\s+\*.*?FROM\s+#\w+;)", decoded_script, re.IGNORECASE)
-                    table_names = self.extract_table_names(decoded_script)
+                any_sheet_added = False
 
-                    for statement in statements:
-                        statement = statement.strip()
-                        if statement:
-                            try:
-                                cursor.execute(statement)
-                            except Exception as e:
-                                self.log_error(e, "SQL Execution Error")
+                for name, script in main_scripts.items():
+                    # Ana betikler ana bağlantıyı kullanır
+                    if self._process_single_script(self.connection, script, writer, used_sheet_names, script_name_for_log=name, write_to_excel=True):
+                        any_sheet_added = True
+                    
+                    # Blocking betiği yeni, bağımsız bağlantıyı kullanır
+                    self._process_single_script(diag_connection, dp_00_blocking, writer, used_sheet_names, script_name_for_log=f"dp_00_after_{name}", write_to_excel=False)
+                
+                # Temizleme betiği ana bağlantıyı kullanır
+                self._process_single_script(self.connection, dp_99_cleanup, writer, used_sheet_names, script_name_for_log="dp_99_cleanup", write_to_excel=False)
 
-                    for i, select in enumerate(select_statements):
-                        table_name = table_names[i] if i < len(table_names) else f"Sheet{i + 1}"
+                if not any_sheet_added:
+                    df_placeholder = pd.DataFrame({"Message": ["No queries returned data"]})
+                    df_placeholder.to_excel(writer, sheet_name="Info", index=False)
 
-                        if table_name in used_sheet_names:
-                            count = 1
-                            while f"{table_name}_{count}" in used_sheet_names:
-                                count += 1
-                            table_name = f"{table_name}_{count}"
-                        used_sheet_names.add(table_name)
-                        selected = re.sub(r"SELECT \* FROM #*", "", select)
-                        try:
-                            cursor.execute(select)
-
-                            QApplication.processEvents()
-                            try:
-                                if cursor.description:
-                                    columns = [desc[0] for desc in cursor.description]
-                                    rows = cursor.fetchall()
-                                    data = pd.DataFrame.from_records(rows, columns=columns)
-                                    if data.empty and columns:
-                                        data = pd.DataFrame(
-                                            columns=columns)  # Boş DataFrame, sadece sütun başlıkları ile
-                                    if not data.empty or columns:
-                                        data.to_excel(writer, sheet_name=table_name[:31], index=False, header=True)
-                                        sheet_added = True
-
-                                    self.main_ui.checklist_page.update_list(selected, True)
-
-                            except Exception as e:
-                                self.log_error(e, "cursor_error")
-
-                        except Exception as e:
-                            self.main_ui.checklist_page.update_list(selected, False) 
-                            self.log_error(e, "windows_group_error")
-                            continue
-                        time.sleep(0.3)
-                    if not sheet_added:
-                        df_placeholder = pd.DataFrame({"No Data": ["No queries returned results"]})
-                        df_placeholder.to_excel(writer, sheet_name="Placeholder", index=False)
+            # --- Rapor oluşturma ve tamamlama kısmı (Aynı kalıyor) ---
             self.main_ui.checklist_page.finalize_progress()
-            #self.main_ui.checklist_page.setVisible(False)
-            QMessageBox.information(self, "SUCCESS",
-                                    f"The report has been saved in the {output_path}\n\n You can access the location where the file is saved by clicking the \n->Open Output Folder\n  button on the Execution Checklist page.")
+            QMessageBox.information(self, "SUCCESS", f"The report has been saved to: {output_path}")
 
-            if getattr(sys, 'frozen', False):  # Eger derlenmiş bir .exe dosyası ise
+            if getattr(sys, 'frozen', False):
                 base_path = os.path.dirname(sys.executable)
-            else:  # Eger bir Python dosyası olarak çalıştırılıyorsa
+            else:
                 base_path = os.path.dirname(os.path.abspath(__file__))
 
             output_dir = os.path.join(base_path, "report")
-            os.makedirs(output_dir, exist_ok=True)  # Klasör yoksa olustur
-            # PDF işlemi başlamadan önce göster
+            os.makedirs(output_dir, exist_ok=True)
             self.main_ui.progress_overlay.setVisible(True)
             self.main_ui.stack.setCurrentWidget(self.main_ui.progress_overlay)
             QApplication.processEvents()
 
             pdf_path = self.generate_pdf_report(output_path, output_dir, valid_username, rundate)
             self.main_ui.progress_overlay.setVisible(False)
-            QMessageBox.information(self, "SUCCESS",
-                                    f"The report has been saved in the {output_dir} folder as {pdf_path}.")
+            QMessageBox.information(self, "SUCCESS", f"PDF report has been saved in the '{output_dir}' folder as {os.path.basename(pdf_path)}.")
             self.main_ui.stack.setCurrentWidget(self.main_ui.checklist_page)
+
         except Exception as e:
-            self.log_error(e, "run_script")
-            QMessageBox.critical(self if isinstance(self, QWidget) else None, "Error", f"An occurred error:\n{e}")
+            self.log_error(e, "run_scripts_and_export")
+            QMessageBox.critical(self, "Fatal Error", f"An unexpected error occurred:\n{e}")
+        finally:
+            # DEĞİŞİKLİK: Diagnostik bağlantıyı her durumda kapat
+            if diag_connection:
+                diag_connection.close()
+                print("\n[INFO] Diagnostic connection closed.")
 
 
 if __name__ == '__main__':
@@ -3631,11 +3749,11 @@ if __name__ == '__main__':
     main_window = MainUI()
 
     # Splash ekran yükle
-    base_path = os.path.dirname(os.path.abspath(__file__))
-    splash_path = os.path.join(base_path, "public/dp-splash.png")
+    splash_path = resource_path("public/dp-splash.png")
+
 
     if os.path.exists(splash_path):
-        pixmap = QPixmap(splash_path)
+        pixmap = QPixmap(str(splash_path))
         splash = QSplashScreen(pixmap)
         splash.show()
         QTimer.singleShot(3000, lambda: (splash.close(), main_window.show()))
