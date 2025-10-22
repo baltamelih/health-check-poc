@@ -1,0 +1,58 @@
+-- Eğer tablo varsa temizle
+IF OBJECT_ID('tempdb..#BlockingInfo') IS NOT NULL
+    DROP TABLE #BlockingInfo;
+GO
+
+-- Geçici tabloyu oluştur
+CREATE TABLE #BlockingInfo
+(
+    program_name       NVARCHAR(100),
+    waiter_spid        INT,
+    blocker_spid       INT,
+    waiter_login       NVARCHAR(100),
+    blocker_login      NVARCHAR(100),
+    waiter_host        NVARCHAR(100),
+    blocker_host       NVARCHAR(100),
+    wait_type          NVARCHAR(60),
+    wait_resource      NVARCHAR(256),
+    wait_seconds       DECIMAL(10,2),
+    db_name            NVARCHAR(128),
+    resource_desc      NVARCHAR(256),
+    waiter_sql_text    NVARCHAR(MAX),
+    blocker_sql_text   NVARCHAR(MAX)
+);
+GO
+
+-- Verileri doldur
+INSERT INTO #BlockingInfo
+SELECT 
+    ws.program_name         AS program_name,
+    wt.session_id           AS waiter_spid,
+    wt.blocking_session_id  AS blocker_spid,
+    ws.login_name           AS waiter_login,
+    bs.login_name           AS blocker_login,
+    ws.host_name            AS waiter_host,
+    bs.host_name            AS blocker_host,
+    r.wait_type,
+    r.wait_resource,
+    r.wait_time/1000.0      AS wait_seconds,
+    DB_NAME(r.database_id)  AS db_name,
+    wt.resource_description,
+    tw.text                 AS waiter_sql_text,
+    tb.text                 AS blocker_sql_text
+FROM sys.dm_os_waiting_tasks   AS wt
+JOIN sys.dm_exec_sessions      AS ws ON ws.session_id = wt.session_id
+LEFT JOIN sys.dm_exec_requests AS r  ON r.session_id  = wt.session_id
+LEFT JOIN sys.dm_exec_sessions AS bs ON bs.session_id = wt.blocking_session_id
+LEFT JOIN sys.dm_exec_requests AS br ON br.session_id = wt.blocking_session_id
+OUTER APPLY sys.dm_exec_sql_text(r.sql_handle)  AS tw
+OUTER APPLY sys.dm_exec_sql_text(br.sql_handle) AS tb
+WHERE wt.blocking_session_id IS NOT NULL
+ORDER BY blocker_spid, waiter_spid;
+GO
+
+
+SELECT * FROM #BlockingInfo;
+GO
+
+DROP TABLE #BlockingInfo;
